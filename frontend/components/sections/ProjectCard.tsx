@@ -50,8 +50,9 @@ export default function ProjectCard({ project, large = false }: ProjectCardProps
         className="h-full w-full object-cover object-center transition-all duration-500 ease-out sm:group-hover:blur-sm sm:group-focus-visible:blur-sm"
       />
 
-      {/* Always-on gradient so the compact state's text stays legible over any image, at any card height — this is the permanent mobile state and the desktop pre-hover state */}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 via-black/45 to-transparent" />
+      {/* Always-on gradient so the compact state's text stays legible over any image, at any card height — this is the permanent mobile state and the desktop pre-hover state.
+          Dark only behind the text: starts dark at the bottom, halves by 15% of the card's height and is fully transparent by 30%, so the top 70% of the image is untouched. */}
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 from-0% via-black/45 via-15% to-transparent to-30%" />
 
       {/* Darkening layer for the full info panel — only needed behind that panel, which is desktop hover/focus-only */}
       <div className="pointer-events-none absolute inset-0 bg-[var(--background)]/0 transition-colors duration-300 sm:group-hover:bg-[var(--background)]/55 sm:group-focus-visible:bg-[var(--background)]/55" />
