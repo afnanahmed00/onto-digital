@@ -110,6 +110,11 @@ export type CreateProjectInput = z.infer<typeof createProjectSchema>;
  * in `.default(...)` values for keys the caller omitted, which would
  * silently reset e.g. `technologies` to `[]` on any update that didn't
  * mention it. The route additionally requires at least one key present.
+ *
+ * `imagePublicId` and `websiteUrl` also accept `null`, meaning "clear this
+ * field" (the route turns it into a `$unset`) — otherwise an admin could
+ * never remove a website link, and a stale imagePublicId would outlive the
+ * image it pointed to.
  */
 export const updateProjectSchema = z
   .object({
@@ -118,9 +123,9 @@ export const updateProjectSchema = z
     description: descriptionField.optional(),
     category: categoryField.optional(),
     imageUrl: imageUrlField.optional(),
-    imagePublicId: imagePublicIdField.optional(),
+    imagePublicId: imagePublicIdField.nullable().optional(),
     technologies: technologiesField.optional(),
-    websiteUrl: websiteUrlField.optional(),
+    websiteUrl: websiteUrlField.nullable().optional(),
     featured: featuredField.optional(),
     published: publishedField.optional(),
     displayOrder: displayOrderField.optional(),

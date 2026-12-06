@@ -1,9 +1,13 @@
 import { createApp } from "./app";
-import { env } from "./config/env";
+import { env, isProduction } from "./config/env";
 import { connectDatabase } from "./database/connection";
+import { scheduleOrphanSweep } from "./utils/cloudinaryOrphanSweep";
 
 async function start(): Promise<void> {
   await connectDatabase();
+
+  // Daily clean-up of project images that were uploaded but never saved.
+  if (isProduction) scheduleOrphanSweep();
 
   const app = createApp();
 

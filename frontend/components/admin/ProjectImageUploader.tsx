@@ -20,13 +20,10 @@ type ProjectImageUploaderProps = {
  * services/adminUploads.ts). Uploads straight to Cloudinary through the
  * backend; the returned secure URL and public ID are both handed back via
  * `onChange` for the parent form to save as the project's `imageUrl` /
- * `imagePublicId` — the public ID is what a later edit needs to clean up
- * *this* upload's Cloudinary asset if it's replaced again (see
- * ProjectFormModal.tsx and ProjectsPageClient.tsx). Selecting a new file
- * while one is already set re-uploads and replaces the preview/value here;
- * the previous Cloudinary asset is left in place until the form is actually
- * saved (it may still be cancelled), and is only deleted after that save
- * succeeds.
+ * `imagePublicId`. Cleanup is handled elsewhere: ProjectFormModal.tsx
+ * deletes uploads that are replaced or abandoned before saving, and the
+ * backend (PATCH /api/v1/projects/:id) deletes a project's previous image
+ * once a new one has been saved.
  */
 export default function ProjectImageUploader({
   value,

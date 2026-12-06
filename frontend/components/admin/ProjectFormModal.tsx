@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Globe, Hash, Layers, Link2, PenLine, Tag, Type } from "lucide-react";
 import Modal from "./Modal";
 import AdminAlert from "./AdminAlert";
@@ -9,6 +9,7 @@ import ProjectImageUploader from "./ProjectImageUploader";
 import Button from "@/components/ui/Button";
 import FormField from "@/components/forms/FormField";
 import { slugify } from "@/lib/utils";
+import { deleteUploadedImage } from "@/services/adminUploads";
 import type { AdminProject, ProjectFormValues } from "@/types/adminProject";
 
 const SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -54,6 +55,39 @@ export default function ProjectFormModal({
   const [published, setPublished] = useState(project?.published ?? true);
   const [displayOrder, setDisplayOrder] = useState(String(project?.displayOrder ?? 0));
   const [validationError, setValidationError] = useState<string | null>(null);
+
+  // Cloudinary images uploaded while this form is open and not yet saved on
+  // the project. They're deleted if replaced by another upload or if the form
+  // is cancelled, so abandoned uploads don't pile up on Cloudinary. After a
+  // successful save the parent closes the form directly (not via
+  // handleClose), so the saved image is never touched. Anything this misses
+  // (tab closed, network error) is caught by the backend's daily sweep in
+  // backend/src/utils/cloudinaryOrphanSweep.ts.
+  const unsavedUploadsRef = useRef<Set<string>>(new Set());
+
+  const discardUnsavedUpload = (publicId: string) => {
+    unsavedUploadsRef.current.delete(publicId);
+    void deleteUploadedImage(publicId);
+  };
+
+  const handleImageUploaded = (image: { url: string; publicId: string }) => {
+    const previous = imagePublicId;
+    unsavedUploadsRef.current.add(image.publicId);
+    // Only uploads from this session; the project's saved image is replaced
+    // server-side, and only once the new one is saved.
+    if (previous && previous !== image.publicId && unsavedUploadsRef.current.has(previous)) {
+      discardUnsavedUpload(previous);
+    }
+    setImageUrl(image.url);
+    setImagePublicId(image.publicId);
+  };
+
+  const handleClose = () => {
+    // Mid-save the upload may be about to become the project's image.
+    if (isSubmitting) return;
+    for (const publicId of [...unsavedUploadsRef.current]) discardUnsavedUpload(publicId);
+    onClose();
+  };
 
   const handleTitleChange = (value: string) => {
     setTitle(value);
@@ -101,8 +135,18 @@ export default function ProjectFormModal({
       featured,
       published,
       displayOrder: parsedDisplayOrder,
-      ...(trimmedWebsiteUrl ? { websiteUrl: trimmedWebsiteUrl } : {}),
-      ...(imagePublicId ? { imagePublicId } : {}),
+      // Blank → omitted on create; on edit, `null` tells the backend to clear
+      // the field (otherwise a removed link or image ID would silently stay).
+      ...(trimmedWebsiteUrl
+        ? { websiteUrl: trimmedWebsiteUrl }
+        : mode === "edit"
+          ? { websiteUrl: null }
+          : {}),
+      ...(imagePublicId
+        ? { imagePublicId }
+        : mode === "edit"
+          ? { imagePublicId: null }
+          : {}),
     };
 
     onSubmit(values);
@@ -113,16 +157,13 @@ export default function ProjectFormModal({
   return (
     <Modal
       title={mode === "edit" ? "Edit Project" : "New Project"}
-      onClose={onClose}
+      onClose={handleClose}
       maxWidthClassName="max-w-2xl"
     >
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
         <ProjectImageUploader
           value={imageUrl}
-          onChange={(image) => {
-            setImageUrl(image.url);
-            setImagePublicId(image.publicId);
-          }}
+          onChange={handleImageUploaded}
           onUnauthorized={onUnauthorized}
           disabled={isSubmitting}
         />
@@ -233,7 +274,7 @@ export default function ProjectFormModal({
         {displayedError && <AdminAlert type="error" message={displayedError} />}
 
         <div className="mt-2 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-          <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
+          <Button type="button" variant="outline" onClick={handleClose} disabled={isSubmitting}>
             Cancel
           </Button>
           <Button type="submit" variant="pill" disabled={isSubmitting}>

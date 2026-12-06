@@ -2,7 +2,7 @@ import { Router } from "express";
 import { isValidObjectId } from "mongoose";
 import { getOptionalAdmin, requireAuth } from "../../middleware/requireAuth";
 import { Project, type ProjectDocument } from "../../models/Project.model";
-import { AppError, BadRequestError, ConflictError, NotFoundError } from "../../utils/AppError";
+import { BadRequestError, ConflictError, NotFoundError } from "../../utils/AppError";
 import { asyncHandler } from "../../utils/asyncHandler";
 import { deleteCloudinaryImage } from "../../utils/cloudinaryImages";
 import {
@@ -10,6 +10,7 @@ import {
   displayOrderSchema,
   publishProjectSchema,
   updateProjectSchema,
+  type UpdateProjectInput,
 } from "../../validators/project.validators";
 
 /**
@@ -158,20 +159,95 @@ router.patch(
       if (conflict) throw duplicateSlugError(parsed.data.slug);
     }
 
+    // Loaded first so we know which Cloudinary image this update replaces.
+    const existing = await Project.findById(id);
+    if (!existing) throw new NotFoundError(NOT_FOUND_MESSAGE);
+
+    const { update, nextImagePublicId } = buildProjectUpdate(existing, parsed.data);
+
+    let project: ProjectDocument | null;
     try {
-      const project = await Project.findByIdAndUpdate(id, parsed.data, {
+      project = await Project.findByIdAndUpdate(id, update, {
         new: true,
         runValidators: true,
       });
-      if (!project) throw new NotFoundError(NOT_FOUND_MESSAGE);
-      res.status(200).json({ success: true, project: toPublicProject(project) });
     } catch (error) {
-      if (error instanceof AppError) throw error;
       if (isDuplicateKeyError(error) && parsed.data.slug) throw duplicateSlugError(parsed.data.slug);
       throw error;
     }
+    if (!project) throw new NotFoundError(NOT_FOUND_MESSAGE);
+
+    // Only once the new image is saved do we remove the old one, so a failed
+    // update never leaves a project pointing at a deleted image.
+    const previousPublicId = existing.imagePublicId || null;
+    if (previousPublicId && previousPublicId !== nextImagePublicId) {
+      await deleteReplacedProjectImage(previousPublicId, project.id as string);
+    }
+
+    res.status(200).json({ success: true, project: toPublicProject(project) });
   })
 );
+
+/**
+ * Turns a validated PATCH body into a Mongo update: `null` (or an empty
+ * imagePublicId) becomes `$unset`. Also returns the imagePublicId the
+ * project will have afterwards, so the caller knows whether the old
+ * Cloudinary image was replaced.
+ *
+ * If the image URL changes without a new imagePublicId (e.g. swapped for a
+ * plain URL), the old public ID no longer describes the project's image, so
+ * it's cleared too. Otherwise it would linger, and deleting the project
+ * later would destroy an asset that may have been reused elsewhere.
+ */
+function buildProjectUpdate(existing: ProjectDocument, data: UpdateProjectInput) {
+  const { imagePublicId, websiteUrl, ...rest } = data;
+  const $set: Record<string, unknown> = { ...rest };
+  const $unset: Record<string, ""> = {};
+
+  let nextImagePublicId: string | null = existing.imagePublicId || null;
+  if (imagePublicId !== undefined) {
+    if (imagePublicId) {
+      $set.imagePublicId = imagePublicId;
+      nextImagePublicId = imagePublicId;
+    } else {
+      $unset.imagePublicId = "";
+      nextImagePublicId = null;
+    }
+  } else if (
+    rest.imageUrl !== undefined &&
+    rest.imageUrl !== existing.imageUrl &&
+    existing.imagePublicId
+  ) {
+    $unset.imagePublicId = "";
+    nextImagePublicId = null;
+  }
+
+  if (websiteUrl === null) $unset.websiteUrl = "";
+  else if (websiteUrl !== undefined) $set.websiteUrl = websiteUrl;
+
+  const update: { $set?: Record<string, unknown>; $unset?: Record<string, ""> } = {};
+  if (Object.keys($set).length > 0) update.$set = $set;
+  if (Object.keys($unset).length > 0) update.$unset = $unset;
+
+  return { update, nextImagePublicId };
+}
+
+/**
+ * Best-effort, server-side cleanup of a project's previous Cloudinary image
+ * after it's been replaced or cleared. Skipped if another project still
+ * references the same asset. Never throws; the update already succeeded.
+ */
+async function deleteReplacedProjectImage(publicId: string, projectId: string): Promise<void> {
+  const stillUsed = await Project.exists({ imagePublicId: publicId });
+  if (stillUsed) return;
+
+  const outcome = await deleteCloudinaryImage(publicId);
+  if (outcome === "failed" || outcome === "outside_namespace") {
+    console.warn(
+      `⚠️  Project ${projectId} updated, but its previous Cloudinary image (${publicId}) was not deleted: ${outcome}.`
+    );
+  }
+}
 
 // DELETE /api/v1/projects/:id — permanent delete. Also removes the
 // project's Cloudinary image, if it has one, once the MongoDB document is

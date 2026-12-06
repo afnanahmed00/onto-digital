@@ -34,9 +34,11 @@ export type ProjectFormValues = {
   description: string;
   category: string;
   imageUrl: string;
-  imagePublicId?: string;
+  /** `null` on update = clear it (backend $unset). */
+  imagePublicId?: string | null;
   technologies: string[];
-  websiteUrl?: string;
+  /** `null` on update = clear it (backend $unset). */
+  websiteUrl?: string | null;
   featured: boolean;
   published: boolean;
   displayOrder: number;

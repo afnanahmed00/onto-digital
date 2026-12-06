@@ -16,7 +16,6 @@ import {
   setProjectPublished,
   updateProject,
 } from "@/services/adminProjects";
-import { deleteUploadedImage } from "@/services/adminUploads";
 import type { AdminProject, ProjectFormValues } from "@/types/adminProject";
 
 type PageStatus = "loading" | "loaded" | "error";
@@ -114,19 +113,10 @@ export default function ProjectsPageClient() {
       return;
     }
 
-    // Image replacement cleanup: only after the new image is confirmed
-    // saved on the project above do we remove the *old* Cloudinary asset —
-    // never before, so a failed save above always leaves the old image
-    // intact. Skipped when the image didn't actually change (same public
-    // ID), and best-effort: a failure here doesn't affect the edit that
-    // already succeeded, so it's not surfaced to the admin as an error.
-    if (formState.mode === "edit") {
-      const oldPublicId = formState.project.imagePublicId;
-      const newPublicId = result.data.project.imagePublicId;
-      if (oldPublicId && oldPublicId !== newPublicId) {
-        void deleteUploadedImage(oldPublicId);
-      }
-    }
+    // Replaced-image cleanup happens server-side in PATCH /api/v1/projects/:id
+    // (backend/src/routes/v1/projects.routes.ts), after the new image is
+    // saved, so it no longer depends on this browser tab finishing a
+    // follow-up request.
 
     setNotice({
       type: "success",
