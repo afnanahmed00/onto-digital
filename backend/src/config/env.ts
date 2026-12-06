@@ -32,6 +32,18 @@ const envSchema = z
       .min(32, "JWT_SECRET must be at least 32 characters — generate one with `openssl rand -hex 32`."),
     JWT_EXPIRES_IN: z.string().default("7d"),
 
+    // --- Frontend proxy trust (login rate limit) --------------------------------
+    // Admin logins reach this API through the Vercel frontend's /api/v1 rewrite,
+    // so req.ip is Vercel's server, shared by every visitor. The frontend's
+    // proxy.ts sends the visitor's real IP plus this secret; the login rate
+    // limiter trusts that IP only when the secret matches (see
+    // middleware/loginRateLimit.ts). Must be identical on Render and Vercel.
+    // Optional: when unset, the limiter falls back to req.ip.
+    PROXY_SHARED_SECRET: z
+      .string()
+      .min(32, "PROXY_SHARED_SECRET must be at least 32 characters — generate one with `openssl rand -hex 32`.")
+      .optional(),
+
     // --- Image storage — Cloudinary (Phase 9) -----------------------------------
     // Required: routes/v1/uploads.routes.ts uploads/deletes admin media through
     // these. Create a free Cloudinary account and copy them from its dashboard.

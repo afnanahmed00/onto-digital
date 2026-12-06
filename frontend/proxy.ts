@@ -1,6 +1,40 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { apiUrl } from "@/config/api";
 
+const LOGIN_PATH = "/api/v1/auth/login";
+
+// Must match backend/src/middleware/loginRateLimit.ts.
+const PROXY_SECRET_HEADER = "x-onto-proxy-secret";
+const CLIENT_IP_HEADER = "x-onto-client-ip";
+
+/**
+ * Admin login goes through next.config.ts's /api/v1 rewrite, so the backend
+ * sees Vercel's server IP — the same for every visitor — and its per-IP
+ * login rate limit would lock the real admin out as soon as anyone else
+ * burned the 10 attempts. Here we forward the visitor's real IP (Vercel sets
+ * x-real-ip / x-forwarded-for itself and overwrites client-supplied values)
+ * together with PROXY_SHARED_SECRET, which the backend checks before
+ * trusting that IP. Server-only env var: never prefix it with NEXT_PUBLIC_.
+ */
+function forwardLoginClientIp(request: NextRequest) {
+  const headers = new Headers(request.headers);
+  // Never pass through client-supplied values for our own trust headers.
+  headers.delete(PROXY_SECRET_HEADER);
+  headers.delete(CLIENT_IP_HEADER);
+
+  const secret = process.env.PROXY_SHARED_SECRET;
+  const clientIp =
+    request.headers.get("x-real-ip")?.trim() ||
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+
+  if (secret && clientIp) {
+    headers.set(PROXY_SECRET_HEADER, secret);
+    headers.set(CLIENT_IP_HEADER, clientIp);
+  }
+
+  return NextResponse.next({ request: { headers } });
+}
+
 /**
  * /services/[slug] is a dynamic route rendered under the app-wide
  * app/loading.tsx, which wraps it in a Suspense boundary and forces
@@ -15,7 +49,7 @@ import { apiUrl } from "@/config/api";
  * already-correct unmatched-route handling (the statically prerendered
  * /_not-found page) produce a real 404 status with the same branded UI.
  */
-export async function proxy(request: NextRequest) {
+async function checkServiceSlug(request: NextRequest) {
   const match = request.nextUrl.pathname.match(/^\/services\/([^/]+)$/);
   if (!match) return NextResponse.next();
 
@@ -34,6 +68,11 @@ export async function proxy(request: NextRequest) {
   return NextResponse.next();
 }
 
+export async function proxy(request: NextRequest) {
+  if (request.nextUrl.pathname === LOGIN_PATH) return forwardLoginClientIp(request);
+  return checkServiceSlug(request);
+}
+
 export const config = {
-  matcher: "/services/:slug",
+  matcher: ["/services/:slug", "/api/v1/auth/login"],
 };
